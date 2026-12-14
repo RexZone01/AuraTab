@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+:root {
+    --accent-color: #ffffff;
+}
+
+@layer base {
+    input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        height: 4px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.16);
+        outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 9999px;
+        background: var(--accent-color);
+        cursor: pointer;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+        transition: transform 120ms ease, background-color 200ms ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+        transform: scale(1.15);
+    }
+
+    .thin-scrollbar::-webkit-scrollbar {
+        width: 4px;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-track {
+        background: transparent;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.18);
+        border-radius: 9999px;
+    }
+}
