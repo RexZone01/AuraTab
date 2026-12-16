@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AuraTab — Custom Video New Tab",
-  "version": "0.1.0",
-  "description": "Halaman New Tab minimalis dengan background video lokal, zero-flicker boot, dan hemat sumber daya.",
+  "name": "AuraTab",
+  "version": "1.0.0",
+  "description": "Halaman New Tab minimalis dengan background video/GIF lokal, audio kustom, zero-flicker boot, dan hemat sumber daya.",
   "chrome_url_overrides": {
     "newtab": "newtab.html"
   },
