@@ -26,16 +26,51 @@
 
 ---
 
-## Teknologi yang Digunakan
-* **Frontend:** React 19, Vite, Tailwind CSS v4, Lucide Icons
-* **Browser & Web APIs:** Chrome Extension Manifest V3, IndexedDB, LocalStorage, HTML5 Canvas 2D, Web Audio API, Page Visibility API, Battery Status API
+## Cara Instalasi Cepat (Pengguna Umum)
+
+1. Unduh file **`AuraTab-v1.0.0.zip`** melalui halaman [Releases](https://github.com/RexZone01/AuraTab/releases/latest).
+2. Ekstrak file `.zip` tersebut ke folder permanen di komputer (jangan hapus folder ini setelah dipasang).
+3. Buka halaman ekstensi pada browser berbasis Chromium:
+   * Google Chrome: `chrome://extensions`
+   * Microsoft Edge: `edge://extensions`
+   * Brave: `brave://extensions`
+4. Aktifkan **Developer mode** di pojok kanan atas.
+5. Klik **Load unpacked**, lalu pilih folder hasil ekstrak tadi.
+6. Buka tab baru (`Ctrl + T` / `Cmd + T`) dan klik tombol **Kustomisasi** di pojok kanan bawah untuk mulai menambahkan video, GIF, atau audio.
+
+---
+
+## Pengembangan Lokal (Dari Kode Sumber)
+
+### Prasyarat
+* [Node.js](https://nodejs.org/) versi 18 atau lebih baru
+* Browser berbasis Chromium (Google Chrome, Microsoft Edge, Brave, Arc)
+
+### Langkah Build
+
+1. **Kloning repositori ini**
+   ```bash
+   git clone https://github.com/RexZone01/AuraTab.git
+   cd AuraTab
+   ```
+
+2. **Instal dependensi**
+   ```bash
+   npm install
+   ```
+
+3. **Build ekstensi untuk produksi**
+   ```bash
+   npm run build
+   ```
+   Perintah ini menghasilkan paket ekstensi siap pakai di dalam folder `dist/` yang dapat dimuat lewat tombol **Load unpacked**.
 
 ---
 
 ## Struktur Proyek
 
 ```text
-live-wallpaper-newtab/
+AuraTab/
 ├── public/
 │   ├── icons/                  # Ikon resmi ekstensi (16px, 48px, 128px)
 │   ├── boot.js                 # Skrip pre-paint 0ms sebelum React dimuat
@@ -68,39 +103,6 @@ live-wallpaper-newtab/
 
 ---
 
-## Instalasi & Pengembangan Lokal
-
-### Prasyarat
-* [Node.js](https://nodejs.org/) versi 18 atau lebih baru
-* Browser berbasis Chromium (Google Chrome, Microsoft Edge, Brave, Arc)
-
-### Langkah Pemasangan
-
-1. **Kloning repositori ini**
-   ```bash
-   git clone https://github.com/RexZone01/auratab.git
-   cd live-wallpaper-newtab
-   ```
-
-2. **Instal dependensi**
-   ```bash
-   npm install
-   ```
-
-3. **Build ekstensi untuk produksi**
-   ```bash
-   npm run build
-   ```
-   Perintah ini akan menghasilkan paket ekstensi siap pakai di dalam folder `dist/`.
-
-4. **Muat ke dalam Browser**
-   * Buka halaman ekstensi browser (`chrome://extensions` atau `edge://extensions`).
-   * Aktifkan **Developer mode** di pojok kanan atas.
-   * Klik **Load unpacked** dan pilih folder `dist/`.
-   * Buka tab baru (`Ctrl + T` / `Cmd + T`) untuk mulai menggunakan **AuraTab**.
-
----
-
 ## Pintasan Keyboard
 
 | Pintasan | Fungsi |
@@ -111,4 +113,4 @@ live-wallpaper-newtab/
 ---
 
 ## Lisensi
-Dirilis di bawah lisensi [MIT](LICENSE). Bebas digunakan, dimodifikasi, dan didistribusikan untuk keperluan pribadi maupun pengembangan lebih lanjut.
+Dirilis di bawah lisensi **MIT** — bebas digunakan, dimodifikasi, dan didistribusikan untuk keperluan pribadi maupun pengembangan lebih lanjut.
