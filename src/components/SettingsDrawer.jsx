@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart';
 import {
   AlertCircle,
   BatteryCharging,
@@ -10,6 +11,7 @@ import {
   Headphones,
   Music,
   Palette,
+  Power,
   Shuffle,
   Sparkles,
   Trash2,
@@ -75,6 +77,40 @@ export default function SettingsDrawer({
   const jsonInputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
   const [backupNotice, setBackupNotice] = useState(null);
+
+  const isTauri = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+  const [autoStart, setAutoStart] = useState(false);
+  const [autoStartLoading, setAutoStartLoading] = useState(false);
+  const [autoStartError, setAutoStartError] = useState('');
+
+  useEffect(() => {
+    if (!isTauri || !isOpen) return;
+    isEnabled()
+      .then((status) => {
+        setAutoStart(Boolean(status));
+        setAutoStartError('');
+      })
+      .catch(() => { });
+  }, [isTauri, isOpen]);
+
+  const handleToggleAutoStart = async () => {
+    if (!isTauri || autoStartLoading) return;
+    setAutoStartLoading(true);
+    setAutoStartError('');
+    try {
+      if (autoStart) {
+        await disable();
+        setAutoStart(false);
+      } else {
+        await enable();
+        setAutoStart(true);
+      }
+    } catch (err) {
+      setAutoStartError(err?.message || 'Gagal mengubah pengaturan auto-start Windows.');
+    } finally {
+      setAutoStartLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!backupNotice || backupNotice.type !== 'success') return undefined;
@@ -545,33 +581,37 @@ export default function SettingsDrawer({
             </button>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-300">Search Bar</span>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ showSearch: !settings.showSearch })}
-              className={`rounded-lg px-3 py-1 text-xs font-medium transition ${settings.showSearch
-                  ? 'bg-(--accent-color) text-zinc-950'
-                  : 'bg-white/10 text-zinc-300 hover:bg-white/15'
-                }`}
-            >
-              {settings.showSearch ? 'Tampil' : 'Sembunyi'}
-            </button>
-          </div>
+          {!isTauri && (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-zinc-300">Search Bar</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ showSearch: !settings.showSearch })}
+                  className={`rounded-lg px-3 py-1 text-xs font-medium transition ${settings.showSearch
+                      ? 'bg-(--accent-color) text-zinc-950'
+                      : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                    }`}
+                >
+                  {settings.showSearch ? 'Tampil' : 'Sembunyi'}
+                </button>
+              </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-300">Quick Links (Pintasan)</span>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ showQuickLinks: !settings.showQuickLinks })}
-              className={`rounded-lg px-3 py-1 text-xs font-medium transition ${settings.showQuickLinks
-                  ? 'bg-(--accent-color) text-zinc-950'
-                  : 'bg-white/10 text-zinc-300 hover:bg-white/15'
-                }`}
-            >
-              {settings.showQuickLinks ? 'Tampil' : 'Sembunyi'}
-            </button>
-          </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-zinc-300">Quick Links (Pintasan)</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ showQuickLinks: !settings.showQuickLinks })}
+                  className={`rounded-lg px-3 py-1 text-xs font-medium transition ${settings.showQuickLinks
+                      ? 'bg-(--accent-color) text-zinc-950'
+                      : 'bg-white/10 text-zinc-300 hover:bg-white/15'
+                    }`}
+                >
+                  {settings.showQuickLinks ? 'Tampil' : 'Sembunyi'}
+                </button>
+              </div>
+            </>
+          )}
 
           <div className="flex items-center justify-between">
             <span className="text-xs text-zinc-300">Mini Focus Timer (Pomodoro)</span>
@@ -748,8 +788,42 @@ export default function SettingsDrawer({
           )}
         </section>
 
-        {/* Zen Mode, Battery Guard & Storage */}
+        {/* Sistem Desktop, Zen Mode, Battery Guard & Storage */}
         <section className="space-y-3 border-t border-white/10 pt-5">
+          {isTauri && (
+            <div className="space-y-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-xs">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Power className="h-4 w-4 shrink-0 text-(--accent-color)" />
+                  <div>
+                    <p className="font-medium text-zinc-200">Auto-Start Windows</p>
+                    <p className="text-[11px] text-zinc-400">
+                      Jalankan otomatis saat laptop dinyalakan
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoStart}
+                  disabled={autoStartLoading}
+                  onClick={handleToggleAutoStart}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${autoStart ? 'bg-(--accent-color)' : 'bg-zinc-700'
+                    } ${autoStartLoading ? 'opacity-50' : ''}`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200 ${autoStart ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                  />
+                </button>
+              </div>
+
+              {autoStartError && (
+                <p className="text-[11px] text-red-300">{autoStartError}</p>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => {

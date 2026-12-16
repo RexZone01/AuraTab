@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
+import { listen } from '@tauri-apps/api/event';
 import VideoStage from './components/VideoStage.jsx';
 import ParticleCanvas from './components/ParticleCanvas.jsx';
 import ClockWidget from './components/ClockWidget.jsx';
@@ -9,6 +10,7 @@ import QuickLinks from './components/QuickLinks.jsx';
 import PomodoroWidget from './components/PomodoroWidget.jsx';
 import AudioPlayerPill from './components/AudioPlayerPill.jsx';
 import SettingsDrawer from './components/SettingsDrawer.jsx';
+
 import {
   clearFastCache,
   importSettingsFromJson,
@@ -39,7 +41,23 @@ function resolveMediaType(item) {
   return 'video';
 }
 
+function notifyDesktopSync() {
+  try {
+    const channel = new BroadcastChannel('auratab_desktop_sync');
+    channel.postMessage({ type: 'SYNC_STATE', timestamp: Date.now() });
+    channel.close();
+  } catch {
+    // Abaikan jika tidak didukung
+  }
+}
+
 export default function App() {
+  const isTauri = typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__);
+  const isSettingsWindow =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'settings';
+  const isWallpaperOnly = isTauri && !isSettingsWindow;
+
   const [cache, setCache] = useState(() => readFastCache());
   const [wallpapers, setWallpapers] = useState([]);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -48,9 +66,10 @@ export default function App() {
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
   const [audioError, setAudioError] = useState('');
   const [storageInfo, setStorageInfo] = useState({ usage: 0, quota: 0 });
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(isSettingsWindow);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [isDesktopOccluded, setIsDesktopOccluded] = useState(false);
 
   const activeMediaUrlRef = useRef('');
   const activeAudioUrlRef = useRef('');
@@ -99,12 +118,43 @@ export default function App() {
         settings: { ...prev.settings, ...patch },
       })
     );
+    notifyDesktopSync();
   }, []);
 
   const handleImportSettings = useCallback((rawJsonText) => {
     const nextCache = importSettingsFromJson(rawJsonText);
     setCache(nextCache);
+    notifyDesktopSync();
   }, []);
+
+  // Dengarkan status fullscreen/maximized dari backend Rust
+  useEffect(() => {
+    if (!isWallpaperOnly) return undefined;
+
+    let unlistenFn;
+    listen('desktop-occluded', (event) => {
+      setIsDesktopOccluded(Boolean(event.payload));
+    }).then((fn) => {
+      unlistenFn = fn;
+    });
+
+    return () => {
+      if (unlistenFn) unlistenFn();
+    };
+  }, [isWallpaperOnly]);
+
+  // Jeda atau lanjutkan video wallpaper saat tertutup aplikasi fullscreen/maximized
+  useEffect(() => {
+    if (!isWallpaperOnly) return;
+    const videoEl = videoElRef.current;
+    if (!videoEl) return;
+
+    if (isDesktopOccluded) {
+      videoEl.pause();
+    } else if (mediaUrl && cache.activeMediaType !== 'gif') {
+      videoEl.play().catch(() => { });
+    }
+  }, [isWallpaperOnly, isDesktopOccluded, mediaUrl, cache.activeMediaType]);
 
   useEffect(() => {
     const activeColor =
@@ -113,11 +163,20 @@ export default function App() {
   }, [cache.settings.adaptiveTheme, cache.accentColor]);
 
   useEffect(() => {
-    audioEngine.setAmbient(cache.settings.ambientSound, cache.settings.ambientVolume);
-  }, [cache.settings.ambientSound, cache.settings.ambientVolume]);
+    const effectiveAmbient =
+      isSettingsWindow || isDesktopOccluded ? 'off' : cache.settings.ambientSound;
+    audioEngine.setAmbient(effectiveAmbient, cache.settings.ambientVolume);
+  }, [
+    isSettingsWindow,
+    isDesktopOccluded,
+    cache.settings.ambientSound,
+    cache.settings.ambientVolume,
+  ]);
 
   useEffect(() => {
     if (
+      !isSettingsWindow &&
+      !isDesktopOccluded &&
       cache.activeMediaType !== 'gif' &&
       !cache.settings.isMuted &&
       cache.settings.audioVisualizer &&
@@ -125,7 +184,14 @@ export default function App() {
     ) {
       audioEngine.connectMediaElement(videoElRef.current);
     }
-  }, [cache.activeMediaType, cache.settings.isMuted, cache.settings.audioVisualizer, mediaUrl]);
+  }, [
+    isSettingsWindow,
+    isDesktopOccluded,
+    cache.activeMediaType,
+    cache.settings.isMuted,
+    cache.settings.audioVisualizer,
+    mediaUrl,
+  ]);
 
   useEffect(() => {
     const audioEl = audioElRef.current;
@@ -135,12 +201,14 @@ export default function App() {
     audioEl.volume = Math.min(1, Math.max(0, cache.settings.customAudioVolume / 100));
     audioEl.loop = cache.settings.customAudioLoop;
 
-    if (cache.settings.customAudioEnabled) {
+    if (!isSettingsWindow && !isDesktopOccluded && cache.settings.customAudioEnabled) {
       audioEl.play().catch(() => { });
     } else {
       audioEl.pause();
     }
   }, [
+    isSettingsWindow,
+    isDesktopOccluded,
     audioUrl,
     cache.settings.customAudioEnabled,
     cache.settings.customAudioVolume,
@@ -148,7 +216,15 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!audioUrl || !cache.settings.customAudioEnabled || isAudioPlaying) return undefined;
+    if (
+      isSettingsWindow ||
+      isDesktopOccluded ||
+      !audioUrl ||
+      !cache.settings.customAudioEnabled ||
+      isAudioPlaying
+    ) {
+      return undefined;
+    }
 
     const unlockPlayback = () => {
       const audioEl = audioElRef.current;
@@ -164,44 +240,57 @@ export default function App() {
       window.removeEventListener('pointerdown', unlockPlayback);
       window.removeEventListener('keydown', unlockPlayback);
     };
-  }, [audioUrl, cache.settings.customAudioEnabled, isAudioPlaying]);
+  }, [
+    isSettingsWindow,
+    isDesktopOccluded,
+    audioUrl,
+    cache.settings.customAudioEnabled,
+    isAudioPlaying,
+  ]);
 
   useEffect(() => {
-    if (!audioUrl || !cache.settings.customAudioPauseOnHidden) return undefined;
+    if (isWallpaperOnly || !audioUrl || !cache.settings.customAudioPauseOnHidden) return undefined;
 
     const handleVisibility = () => {
       const audioEl = audioElRef.current;
       if (!audioEl) return;
       if (document.hidden) {
         audioEl.pause();
-      } else if (cache.settings.customAudioEnabled) {
+      } else if (!isSettingsWindow && cache.settings.customAudioEnabled) {
         audioEl.play().catch(() => { });
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [audioUrl, cache.settings.customAudioPauseOnHidden, cache.settings.customAudioEnabled]);
+  }, [
+    isWallpaperOnly,
+    isSettingsWindow,
+    audioUrl,
+    cache.settings.customAudioPauseOnHidden,
+    cache.settings.customAudioEnabled,
+  ]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function hydrateAssets() {
+  const hydrateAssets = useCallback(
+    async (allowShuffle = false) => {
       try {
         const [items, savedAudio] = await Promise.all([
           getAllWallpapers(),
           getActiveCustomAudio(),
         ]);
-        if (cancelled) return;
 
         if (savedAudio?.blob) {
           setActiveAudioBlobUrl(savedAudio.blob);
           setAudioMeta(savedAudio.meta || null);
+        } else {
+          setActiveAudioBlobUrl(null);
+          setAudioMeta(null);
         }
 
         setWallpapers(items);
 
         if (items.length === 0) {
+          setActiveMediaBlobUrl(null);
           const bootLayer = document.getElementById('boot-poster-layer');
           if (bootLayer) bootLayer.style.opacity = '0';
           return;
@@ -210,7 +299,7 @@ export default function App() {
         const currentCache = readFastCache();
         let chosen = items.find((item) => item.id === currentCache.activeVideoId) || items[0];
 
-        if (currentCache.settings.autoShuffle && items.length > 1) {
+        if (allowShuffle && currentCache.settings.autoShuffle && items.length > 1) {
           const candidates = items.filter((item) => item.id !== chosen.id);
           chosen = candidates[Math.floor(Math.random() * candidates.length)];
         }
@@ -229,14 +318,16 @@ export default function App() {
         const bootLayer = document.getElementById('boot-poster-layer');
         if (bootLayer) bootLayer.style.opacity = '0';
       } finally {
-        if (!cancelled) refreshStorage();
+        refreshStorage();
       }
-    }
+    },
+    [refreshStorage, setActiveAudioBlobUrl, setActiveMediaBlobUrl]
+  );
 
-    hydrateAssets();
+  useEffect(() => {
+    hydrateAssets(true);
 
     return () => {
-      cancelled = true;
       if (activeMediaUrlRef.current) {
         URL.revokeObjectURL(activeMediaUrlRef.current);
         activeMediaUrlRef.current = '';
@@ -246,9 +337,36 @@ export default function App() {
         activeAudioUrlRef.current = '';
       }
     };
-  }, [refreshStorage, setActiveMediaBlobUrl, setActiveAudioBlobUrl]);
+  }, [hydrateAssets]);
 
   useEffect(() => {
+    if (!isTauri) return undefined;
+
+    const handleSync = () => {
+      const latestCache = readFastCache();
+      setCache(latestCache);
+      hydrateAssets(false);
+    };
+
+    window.addEventListener('storage', handleSync);
+
+    let channel;
+    try {
+      channel = new BroadcastChannel('auratab_desktop_sync');
+      channel.onmessage = handleSync;
+    } catch {
+      // Abaikan jika tidak tersedia
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleSync);
+      if (channel) channel.close();
+    };
+  }, [isTauri, hydrateAssets]);
+
+  useEffect(() => {
+    if (isWallpaperOnly) return undefined;
+
     const handleKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
       if (e.key.toLowerCase() === 'z') {
@@ -258,7 +376,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cache.settings.zenMode, updateSettings]);
+  }, [isWallpaperOnly, cache.settings.zenMode, updateSettings]);
 
   const handleSelectWallpaper = useCallback(
     (item) => {
@@ -272,6 +390,7 @@ export default function App() {
         accentColor: item.accentColor || '#ffffff',
       });
       setCache(nextCache);
+      notifyDesktopSync();
     },
     [cache.activeVideoId, cache.posterDataUrl, setActiveMediaBlobUrl]
   );
@@ -312,6 +431,7 @@ export default function App() {
         accentColor,
       });
       setCache(nextCache);
+      notifyDesktopSync();
       await refreshStorage();
     } catch (err) {
       setErrorMessage(err?.message || 'Terjadi kesalahan saat memproses media.');
@@ -344,6 +464,7 @@ export default function App() {
       }
     }
 
+    notifyDesktopSync();
     setErrorMessage('');
     await refreshStorage();
   };
@@ -365,6 +486,7 @@ export default function App() {
         isMuted: true,
         customAudioEnabled: true,
       });
+      notifyDesktopSync();
       await refreshStorage();
     } catch (err) {
       setAudioError(err?.message || 'Gagal memproses file audio.');
@@ -375,12 +497,14 @@ export default function App() {
     const audioEl = audioElRef.current;
     if (!audioEl || !audioUrl) return;
 
-    if (isAudioPlaying) {
+    if (isAudioPlaying || (isSettingsWindow && cache.settings.customAudioEnabled)) {
       audioEl.pause();
       updateSettings({ customAudioEnabled: false });
     } else {
-      audioEngine.ensureContext();
-      audioEl.play().catch(() => { });
+      if (!isSettingsWindow) {
+        audioEngine.ensureContext();
+        audioEl.play().catch(() => { });
+      }
       updateSettings({
         isMuted: true,
         customAudioEnabled: true,
@@ -393,22 +517,25 @@ export default function App() {
     setActiveAudioBlobUrl(null);
     setAudioMeta(null);
     setAudioError('');
+    notifyDesktopSync();
     await refreshStorage();
   };
 
   const isAudioFlowActive =
-    cache.settings.ambientSound !== 'off' ||
-    isAudioPlaying ||
-    (cache.activeMediaType !== 'gif' && !cache.settings.isMuted && Boolean(mediaUrl));
+    !isDesktopOccluded &&
+    (cache.settings.ambientSound !== 'off' ||
+      isAudioPlaying ||
+      (isSettingsWindow && cache.settings.customAudioEnabled) ||
+      (cache.activeMediaType !== 'gif' && !cache.settings.isMuted && Boolean(mediaUrl)));
 
   return (
     <main
       onDoubleClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (!isWallpaperOnly && e.target === e.currentTarget) {
           updateSettings({ zenMode: !cache.settings.zenMode });
         }
       }}
-      className="relative flex h-screen w-screen items-center justify-center overflow-hidden"
+      className="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-zinc-950"
     >
       {audioUrl && (
         <audio
@@ -420,36 +547,45 @@ export default function App() {
         />
       )}
 
-      <VideoStage
-        mediaUrl={mediaUrl}
-        mediaType={cache.activeMediaType}
-        settings={cache.settings}
-        onVideoRef={(el) => {
-          videoElRef.current = el;
-        }}
-      />
+      {!isSettingsWindow && (
+        <>
+          <VideoStage
+            mediaUrl={mediaUrl}
+            mediaType={cache.activeMediaType}
+            settings={cache.settings}
+            onVideoRef={(el) => {
+              videoElRef.current = el;
+              if (el && isDesktopOccluded) {
+                el.pause();
+              }
+            }}
+          />
 
-      <ParticleCanvas
-        preset={cache.settings.particlePreset}
-        density={cache.settings.particleDensity}
-        isPowerSaving={batteryStatus.isPowerSaving}
-      />
+          <ParticleCanvas
+            preset={isDesktopOccluded ? 'none' : cache.settings.particlePreset}
+            density={isDesktopOccluded ? 0 : cache.settings.particleDensity}
+            isPowerSaving={batteryStatus.isPowerSaving || isDesktopOccluded}
+          />
+        </>
+      )}
 
       <PomodoroWidget
         visible={cache.settings.showPomodoro}
         zenMode={cache.settings.zenMode}
       />
 
-      <AudioPlayerPill
-        audioMeta={audioMeta}
-        isPlaying={isAudioPlaying}
-        loop={cache.settings.customAudioLoop}
-        zenMode={cache.settings.zenMode}
-        onTogglePlay={handleToggleCustomAudio}
-        onToggleLoop={() =>
-          updateSettings({ customAudioLoop: !cache.settings.customAudioLoop })
-        }
-      />
+      {!isWallpaperOnly && (
+        <AudioPlayerPill
+          audioMeta={audioMeta}
+          isPlaying={isSettingsWindow ? cache.settings.customAudioEnabled : isAudioPlaying}
+          loop={cache.settings.customAudioLoop}
+          zenMode={cache.settings.zenMode}
+          onTogglePlay={handleToggleCustomAudio}
+          onToggleLoop={() =>
+            updateSettings({ customAudioLoop: !cache.settings.customAudioLoop })
+          }
+        />
+      )}
 
       <section
         aria-label="Utama"
@@ -459,18 +595,18 @@ export default function App() {
         <ClockWidget settings={cache.settings} />
 
         <AudioVisualizer
-          enabled={cache.settings.audioVisualizer}
+          enabled={cache.settings.audioVisualizer && !isDesktopOccluded}
           isActive={isAudioFlowActive}
         />
 
-        {cache.settings.showSearch && (
+        {!isTauri && cache.settings.showSearch && (
           <SearchBar
             engineKey={cache.settings.searchEngine}
             onChangeEngine={(searchEngine) => updateSettings({ searchEngine })}
           />
         )}
 
-        {cache.settings.showQuickLinks && (
+        {!isTauri && cache.settings.showQuickLinks && (
           <QuickLinks
             links={cache.settings.quickLinks}
             onChangeLinks={(quickLinks) => updateSettings({ quickLinks })}
@@ -478,7 +614,7 @@ export default function App() {
         )}
       </section>
 
-      {!cache.settings.zenMode && !isDrawerOpen && (
+      {!isWallpaperOnly && !cache.settings.zenMode && !isDrawerOpen && (
         <button
           type="button"
           onClick={() => setIsDrawerOpen(true)}
@@ -490,30 +626,32 @@ export default function App() {
         </button>
       )}
 
-      <SettingsDrawer
-        isOpen={isDrawerOpen}
-        onClose={() => setIsDrawerOpen(false)}
-        settings={cache.settings}
-        onUpdateSettings={updateSettings}
-        onImportSettings={handleImportSettings}
-        wallpapers={wallpapers}
-        activeVideoId={cache.activeVideoId}
-        activeMediaType={cache.activeMediaType}
-        accentColor={cache.accentColor}
-        onSelectWallpaper={handleSelectWallpaper}
-        onUploadVideo={handleUploadVideo}
-        onRemoveWallpaper={handleRemoveWallpaper}
-        audioMeta={audioMeta}
-        isAudioPlaying={isAudioPlaying}
-        onUploadAudio={handleUploadAudio}
-        onToggleCustomAudio={handleToggleCustomAudio}
-        onRemoveAudio={handleRemoveAudio}
-        audioError={audioError}
-        storageInfo={storageInfo}
-        batteryStatus={batteryStatus}
-        isProcessing={isProcessing}
-        errorMessage={errorMessage}
-      />
+      {!isWallpaperOnly && (
+        <SettingsDrawer
+          isOpen={isDrawerOpen}
+          onClose={() => setIsDrawerOpen(false)}
+          settings={cache.settings}
+          onUpdateSettings={updateSettings}
+          onImportSettings={handleImportSettings}
+          wallpapers={wallpapers}
+          activeVideoId={cache.activeVideoId}
+          activeMediaType={cache.activeMediaType}
+          accentColor={cache.accentColor}
+          onSelectWallpaper={handleSelectWallpaper}
+          onUploadVideo={handleUploadVideo}
+          onRemoveWallpaper={handleRemoveWallpaper}
+          audioMeta={audioMeta}
+          isAudioPlaying={isSettingsWindow ? cache.settings.customAudioEnabled : isAudioPlaying}
+          onUploadAudio={handleUploadAudio}
+          onToggleCustomAudio={handleToggleCustomAudio}
+          onRemoveAudio={handleRemoveAudio}
+          audioError={audioError}
+          storageInfo={storageInfo}
+          batteryStatus={batteryStatus}
+          isProcessing={isProcessing}
+          errorMessage={errorMessage}
+        />
+      )}
     </main>
   );
 }
